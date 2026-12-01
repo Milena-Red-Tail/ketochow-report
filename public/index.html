@@ -369,6 +369,11 @@ table.products td.qpics{max-width:none;white-space:nowrap}
 .dpanel .dgroup{margin-top:4px}
 .dpanel .dghead{background:#f3f0e9;border-radius:6px}
 .dpanel .ditem{padding-left:22px}
+.dpanel .dsearch{display:block;width:100%;box-sizing:border-box;margin:0 0 6px;padding:6px 8px;border:1px solid var(--grid);border-radius:6px;font:inherit;font-size:.8rem}
+.dpanel label[hidden],.dpanel .dgroup[hidden]{display:none}
+.dpanel .dnone{margin:4px}
+/* Dec 2026: a deal naming many products wrapped onto one line ran the deals table out of its card */
+#inboundBody table.cmp td.dprods{white-space:normal;min-width:220px;max-width:420px}
 .dealedit td{vertical-align:top}
 /* The inbound tables keep their headings in view while the page scrolls: the
    heading sticks to the top of the window for as long as its own table is
@@ -850,6 +855,11 @@ table.cmp tr.ahead td{color:var(--ink-3)}
 #pfloat th{position:relative!important;top:auto!important;left:auto!important;background:var(--surface-2);cursor:pointer}
 #pfloat th.pstick{z-index:2}
 @media print{#pfloat{display:none!important}}
+/* the heading of the table being read, held under the top bar (12x_stickhead.js) */
+#thfloat{position:fixed;z-index:15;overflow:hidden;box-shadow:0 2px 6px rgba(0,0,0,.08);pointer-events:auto}
+#thfloat[hidden]{display:none}
+#thfloat th{cursor:pointer}
+@media print{#thfloat{display:none!important}}
 #productsBody table.products thead th{position:sticky;top:0;z-index:3;background:var(--surface-2)}
 /* the picture and the name pinned to the left when the table scrolls sideways */
 #productsBody table.products td.pstick{position:sticky;z-index:2;background:var(--surface)}
@@ -18182,6 +18192,9 @@ function dealPicker(prods) {
   prods.forEach(p => { const g = groups.find(x => x.name === p.group); if (g) g.items.push(p); else groups.push({ name: p.group, items: [p] }); });
   return '<details class="dpick" data-f="pick"><summary data-f="picksum">Every product</summary>' +
     '<div class="dpanel">' +
+    /* Dec 2026: find a product by its ASIN or a word of its name; several ASINs pasted at once find them all, Enter ticks what is shown */
+    '<input type="search" class="dsearch" data-f="dsearch" placeholder="Search ASIN or name — Enter ticks the matches" autocomplete="off">' +
+    '<p class="sub dnone" data-f="dnone" hidden>No product matches.</p>' +
     '<label class="dall"><input type="checkbox" data-f="all" checked> <b>Every product</b></label>' +
     groups.map(g => '<div class="dgroup"><label class="dghead"><input type="checkbox" data-g="' + escHtml(g.name) + '"> <b>' +
       escHtml(g.name) + '</b><span class="sub">' + g.items.length + '</span></label>' +
@@ -18218,6 +18231,33 @@ function wireDealPicker(ed) {
     });
   });
   items().forEach(i => i.addEventListener('change', say));
+  /* the search: ASINs or words, any of them; groups with nothing left are hidden */
+  const q = pick.querySelector('[data-f="dsearch"]');
+  const none = pick.querySelector('[data-f="dnone"]');
+  const shown = () => items().filter(i => !i.closest('label').hidden);
+  const filter = function () {
+    const toks = q.value.toLowerCase().split(/[\s,;]+/).filter(Boolean);
+    let n = 0;
+    items().forEach(function (i) {
+      const hay = (i.value + ' ' + (i.dataset.name || '')).toLowerCase();
+      const on = !toks.length || toks.some(t => hay.indexOf(t) >= 0);
+      i.closest('label').hidden = !on;
+      if (on) n++;
+    });
+    pick.querySelectorAll('.dgroup').forEach(function (g) { g.hidden = !g.querySelector('label.ditem:not([hidden])'); });
+    all.closest('label').hidden = toks.length > 0;
+    none.hidden = n > 0;
+  };
+  q.addEventListener('input', filter);
+  q.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); e.stopPropagation();
+    if (!q.value.trim()) return;
+    shown().forEach(i => { i.checked = true; });
+    say();
+  });
+  /* opening the list puts the cursor in the search */
+  pick.addEventListener('toggle', function () { if (pick.open) setTimeout(() => q.focus(), 0); });
   say();
 }
 
@@ -18254,7 +18294,7 @@ function inbDealsView(info, deals) {
       '<td>' + escHtml(d.from === d.to ? dayLabel(d.from) : rangeLabel(d.from, d.to)) +
         '<span class="sub">' + (past ? 'done' : d.when === 'upcoming' ? 'booked · next ' + info.target + ' days' : 'booked') + '</span></td>' +
       '<td class="num">' + d.days + '</td>' +
-      '<td class="sub">' + (d.every ? 'every product'
+      '<td class="sub dprods">' + (d.every ? 'every product'
           : escHtml(d.names.slice(0, 4).join(', ')) +
             /* the rest are a hover away, and a click lays the whole list out */
             (d.names.length > 4
@@ -22300,6 +22340,164 @@ function dealExtraFor(ds, from, to) {
     units += du; sales += dm;
   });
   return used.length ? { units: units, sales: sales, deals: used } : null;
+}
+
+
+/* ===== 12x_stickhead.js ===== */
+/* ============================================================================
+ *  THE COLUMN NAMES OF THE TABLE BEING READ, HELD UNDER THE TOP BAR
+ *
+ *  Asked for (Dec 2026): in every report, scrolling down, the first row of a
+ *  table stays at the top for as long as that table is on screen; once the
+ *  table has scrolled past, its row goes and the next table's takes its place.
+ *
+ *  The tables sit in sideways-scrolling boxes (.scroll), and a box like that
+ *  holds a sticky heading to itself, not to the page — so it is done the way
+ *  the Products page has done it since Nov 2026 (#pfloat): a copy of the
+ *  table's heading, fixed under the top bar while the real one is above it,
+ *  cut to the table's box, moved sideways with it and sized cell by cell from
+ *  it. A click on a name in the copy is a click on the real one (sorting).
+ *
+ *  Which table: the one whose heading has gone under the bar while at least a
+ *  row of it is still below — the last such, so a table opened inside a row
+ *  (a drawer) takes over while it is being read. Left alone: tables that hold
+ *  their own heading already (position: sticky — Inbound on a wide screen,
+ *  the detail windows), the Products list (#pfloat), tables in the printed
+ *  PDF, and anything not on screen.
+ * ========================================================================= */
+
+let _thfWired = false, _thfRaf = 0;
+
+function thfEl() {
+  let fl = document.getElementById('thfloat');
+  if (fl) return fl;
+  const w = document.createElement('div');
+  w.innerHTML = '<div id="thfloat" hidden></div>';
+  fl = w.firstChild;
+  document.body.appendChild(fl);
+  fl.addEventListener('click', function (e) {
+    if (e.target.closest('.ibadge, .badge, button, select, a')) { e.preventDefault(); return; }
+    const c = e.target.closest('[data-thf]');
+    const t = fl._table;
+    if (!c || !t || !t.tHead) return;
+    const real = t.tHead.querySelectorAll('th, td')[+c.dataset.thf];
+    if (real) real.click();
+  });
+  return fl;
+}
+
+/** The tables that could have their heading held: on screen, with a heading of their own, and not holding it already. */
+function thfCandidates() {
+  const out = [];
+  document.querySelectorAll('table').forEach(function (t) {
+    const h = t.tHead;
+    if (!h || !h.rows.length || !t.tBodies.length || !t.offsetParent) return;
+    if (t.id === 'productsTable' || t.closest('#thfloat, #pfloat, .pdf-page, .pdf-sheet, [hidden]')) return;
+    const c = h.rows[0].cells[0];
+    if (!c || getComputedStyle(c).position === 'sticky') return;
+    out.push(t);
+  });
+  return out;
+}
+
+/** The first background colour behind an element that is not see-through. */
+function thfBg(el) {
+  for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+    const b = getComputedStyle(n).backgroundColor;
+    if (b && b !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(b)) return b;
+  }
+  return getComputedStyle(document.body).backgroundColor || '#fff';
+}
+
+const THF_CSS = ['padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'font-size', 'font-weight',
+  'font-family', 'letter-spacing', 'text-transform', 'color', 'text-align', 'vertical-align', 'white-space',
+  'line-height', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color', 'border-top-width',
+  'border-top-style', 'border-top-color', 'border-left-width', 'border-left-style', 'border-left-color',
+  'border-right-width', 'border-right-style', 'border-right-color'];
+
+/** The copy of a table's heading: every cell its real width, its look, and its place in the heading. */
+function thfBuild(fl, t) {
+  const bg = thfBg(t.tHead.rows[0].cells[0]);
+  const rows = [...t.tHead.rows];
+  const tb = document.createElement('table');
+  tb.className = t.className;
+  tb.style.cssText = 'border-collapse:' + getComputedStyle(t).borderCollapse + ';table-layout:' + (rows.length === 1 ? 'fixed' : 'auto') +
+    ';margin:0;min-width:0;max-width:none';
+  const th = document.createElement('thead');
+  let i = 0;
+  rows.forEach(function (tr) {
+    const ntr = document.createElement('tr');
+    ntr.style.height = tr.getBoundingClientRect().height + 'px';
+    [...tr.cells].forEach(function (c) {
+      const cs = getComputedStyle(c), w = c.getBoundingClientRect().width;
+      const n = document.createElement(c.tagName.toLowerCase());
+      n.className = c.className;
+      n.dataset.thf = String(i++);
+      if (c.colSpan > 1) n.colSpan = c.colSpan;
+      if (c.rowSpan > 1) n.rowSpan = c.rowSpan;
+      n.innerHTML = c.innerHTML.replace(/<select[\s\S]*?<\/select>/g, '');
+      THF_CSS.forEach(function (p) { n.style.setProperty(p, cs.getPropertyValue(p)); });
+      const cb = cs.backgroundColor;
+      n.style.boxSizing = 'border-box';
+      n.style.width = n.style.minWidth = n.style.maxWidth = w + 'px';
+      n.style.background = cb && cb !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(cb) ? cb : bg;
+      n.style.position = 'static';
+      ntr.appendChild(n);
+    });
+    th.appendChild(ntr);
+  });
+  tb.appendChild(th);
+  fl.replaceChildren(tb);
+  fl.style.background = bg;
+  fl._table = t;
+  fl._sig = t.tHead.innerHTML.length + ':' + Math.round(t.getBoundingClientRect().width);
+}
+
+function thfPlace() {
+  _thfRaf = 0;
+  const fl = thfEl();
+  if (typeof document === 'undefined' || document.body.classList.contains('printing')) { fl.hidden = true; return; }
+  const bar = document.querySelector('header');
+  const top = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+  let pick = null, pr = null;
+  thfCandidates().forEach(function (t) {
+    const r = t.getBoundingClientRect(), hh = t.tHead.getBoundingClientRect().height;
+    /* its heading has gone under the bar, and more of it than a heading is still below */
+    if (r.top < top && r.bottom > top + hh + 4 && (!pr || r.top > pr.top)) { pick = t; pr = r; }
+  });
+  if (!pick) { fl.hidden = true; fl._table = null; return; }
+  const sig = pick.tHead.innerHTML.length + ':' + Math.round(pr.width);
+  if (fl._table !== pick || fl._sig !== sig) thfBuild(fl, pick);
+  const sc = pick.closest('.scroll') || pick.parentElement, sr = sc.getBoundingClientRect();
+  const left = Math.max(sr.left, 0), right = Math.min(sr.right, document.documentElement.clientWidth);
+  fl.hidden = false;
+  /* the last row of the table pushes the copy up as it leaves, the way a sticky heading goes */
+  const h = fl.firstChild.getBoundingClientRect().height;
+  const lift = Math.min(0, pr.bottom - (top + h));
+  fl.style.top = (top + lift) + 'px';
+  fl.style.left = left + 'px';
+  fl.style.width = Math.max(0, right - left) + 'px';
+  const tb = fl.firstChild;
+  tb.style.width = pr.width + 'px';
+  tb.style.transform = 'translateX(' + (pr.left - left) + 'px)';
+}
+
+function thfQueue() { if (!_thfRaf) _thfRaf = requestAnimationFrame(thfPlace); }
+
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+  if (!_thfWired) {
+    _thfWired = true;
+    /* the page and every sideways box inside it */
+    document.addEventListener('scroll', thfQueue, { passive: true, capture: true });
+    window.addEventListener('resize', thfQueue);
+    /* a redraw changes the tables under a page that has not moved */
+    const mo = new MutationObserver(function (list) {
+      if (list.every(m => m.target.closest && m.target.closest('#thfloat'))) return;
+      thfQueue();
+    });
+    const start = function () { mo.observe(document.body, { childList: true, subtree: true }); thfQueue(); };
+    if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+  }
 }
 
 
