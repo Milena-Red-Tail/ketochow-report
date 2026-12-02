@@ -7174,7 +7174,15 @@ function reportEdge() {
   if (typeof view !== 'undefined' && view.mode === 'day') return dayEdge();
   const last = lastDataDay();
   if (!last) return null;
-  const owed = owedThrough(dayKey(new Date()));
+  let owed = owedThrough(dayKey(new Date()));
+  /* Dec 2026: "zašto mi za monthly isključuje dva dana iako sam učitala sve" —
+     on Dec 2 with every day of November loaded, November stopped at Saturday
+     Nov 28. A month whose every day is loaded is read whole: the edge moves
+     on to the end of the last whole month loaded, if that is past the
+     Saturday. Days after it still wait for the week to close. */
+  const mEnd = k => { const d = fromKey(k); return dayKey(new Date(d.getFullYear(), d.getMonth() + 1, 0)); };
+  const lastWhole = mEnd(last) === last ? last : dayKey(addDays(fromKey(last.slice(0, 7) + '-01'), -1));
+  if (lastWhole > owed) owed = lastWhole;
   if (last <= owed) return last;
   /* A period that opens after that Saturday — the week still running — can be
      opened too, and is read to the newest day loaded. */
