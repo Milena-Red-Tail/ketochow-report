@@ -8206,13 +8206,7 @@ function renderTrendChart(info, list, avail, ly) {
         (dayCmpFor(info) ? ', the other days ' + Math.abs(dayCmpFor(info).off) + ' days earlier' : '') : '') + '</span>' :
     ly && series.length ? '<span style="color:var(--ink-3)">paler bars and dotted lines: the same ' +
       (info.mode === 'week' ? 'weeks' : info.mode === 'day' ? 'weekdays' : 'months') + ' of ' + lyYear + '</span>' : '') ||
-    '<span style="color:var(--ink-3)">Tick a figure to draw it.</span>') +
-    /* the switch for the paler bars on the Daily view's run of days */
-    (info.mode === 'day' && !dayOnlyOn() && series.length && dayCmpList(info).length
-      ? '<label class="sub daypale">Paler bars: <select id="dayPale" class="psel" aria-label="What the paler bars are">' +
-        '<option value="none"' + (!dayPaleCmp() && !ly ? ' selected' : '') + '>none</option>' +
-        '<option value="ly"' + (!dayPaleCmp() && ly ? ' selected' : '') + '>same weekdays last year</option>' +
-        '<option value="cmp"' + (dayPaleCmp() ? ' selected' : '') + '>compare days</option></select></label>' : '');
+    '<span style="color:var(--ink-3)">Tick a figure to draw it.</span>');
 
   const own = series.filter(s => s.side === 'own');
   const mSpan = spanFor('month');
@@ -8241,12 +8235,6 @@ function renderTrendChart(info, list, avail, ly) {
 
   /* the brand's chart names every deal that ran, whatever it covered */
   multiChart('trendSvg', withDeals(pts, null), series, { ly: ly, lyName: dayOnlyOn() || dayPaleCmp() ? 'compared' : null });
-  const dp = document.getElementById('dayPale');
-  if (dp) dp.onchange = function () {
-    view.dayPale = dp.value === 'cmp' ? 'cmp' : null;
-    if (dp.value !== 'cmp') setChartLy(view.tab, dp.value === 'ly');
-    render();
-  };
 }
 
 /**
@@ -8878,8 +8866,13 @@ function renderChartPicker(avail) {
     (ids.indexOf(m.id) >= 0 ? ' checked' : '') + '>' + m.t + '</label>').join('') +
     '<span class="ckall"><button class="btn tiny" type="button" data-a="all">All</button>' +
     '<button class="btn tiny" type="button" data-a="none">None</button></span>' +
-    '<label class="ck ckly"><input type="checkbox" data-ly="1"' + (chartLyOn(view.tab) ? ' checked' : '') +
-    '>Compare with last year</label>';
+    '<label class="ck ckly"><input type="checkbox" data-ly="1"' + (chartLyOn(view.tab) && !dayPaleCmp() ? ' checked' : '') +
+    '>Compare with last year</label>' +
+    /* Dec 2026: on the Daily view's run of days, the paler bars can be each
+       day's compare day instead — one or the other, under the same line */
+    (view.mode === 'day' && !dayOnlyOn()
+      ? '<label class="ck ckpc"><input type="checkbox" data-pc="1"' + (dayPaleCmp() ? ' checked' : '') +
+        '>Compare with the compare days</label>' : '');
 
   /* the button names what is drawn, or counts it once the names would not fit */
   const names = avail.filter(m => ids.indexOf(m.id) >= 0).map(m => m.t);
@@ -8906,7 +8899,9 @@ function renderChartPicker(avail) {
     };
   });
   const lyBox = box.querySelector('input[data-ly]');
-  if (lyBox) lyBox.onchange = function () { setChartLy(view.tab, lyBox.checked); apply(); };
+  if (lyBox) lyBox.onchange = function () { view.dayPale = null; setChartLy(view.tab, lyBox.checked); apply(); };
+  const pcBox = box.querySelector('input[data-pc]');
+  if (pcBox) pcBox.onchange = function () { view.dayPale = pcBox.checked ? 'cmp' : null; if (pcBox.checked) setChartLy(view.tab, false); apply(); };
 
   /* How far back the weekly chart runs, beside the menu. The monthly chart is
      always two calendar years, so there is no span to pick there. */
@@ -24538,7 +24533,7 @@ async function makePdf() {
   doc.innerHTML = html.join('').replace(/ loading="lazy"/g, '');
   /* nothing in a printed page is clickable, and the marks and pickers would
      only be clutter on paper */
-  doc.querySelectorAll('.ibadge, #chartPick, .spansel, #exMenu, .dropwrap, .filters, .ar, #noAsin, .hlinks, .retperiod')
+  doc.querySelectorAll('.ibadge, #chartPick, .spansel, #exMenu, .dropwrap, .filters, .ar, #noAsin, .hlinks, .retperiod, .daypale')
     .forEach(n => n.remove());
   doc.querySelectorAll('[id]').forEach(n => n.removeAttribute('id'));
   /* the headings, for the bookmarks put into the saved file afterwards */
