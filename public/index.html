@@ -24163,7 +24163,7 @@ const PDF_BLOCKS = [
 const PDF_REST = ['groups', 'products', 'bundles'];
 
 const pdfPick = {
-  modes: { month: true, week: false, ytd: false },
+  modes: { day: false, month: true, week: false, ytd: false },
   tabs: { sales: true, ads: true },
 };
 
@@ -24179,13 +24179,28 @@ function pdfPanelOpen() {
  * ticking "Weekly" from a monthly screen would silently print nothing.
  */
 function pdfKeyFor(mode) {
+  /* Daily (Dec 2026): exactly what the Daily view shows — the days picked and
+     what they are compared with — so only while that view is on screen */
+  if (mode === 'day') return view.mode === 'day' && view.key ? view.key : null;
   if (view.mode === mode && view.key) return view.key;
   const all = availablePeriods(mode);
   return all[all.length - 1] || null;
 }
 
-const MODE_LABEL = { week: 'Weekly', month: 'Monthly', ytd: 'YTD' };
-const PDF_MODES = ['week', 'month', 'ytd'];
+const MODE_LABEL = { day: 'Daily', week: 'Weekly', month: 'Monthly', ytd: 'YTD' };
+const PDF_MODES = ['day', 'week', 'month', 'ytd'];
+
+/** "vs Nov 3, 4, 5 2025": what the days on the Daily view are held against. */
+function pdfDayVs(info) {
+  const ci = info && info.mode === 'day' && info.cmpPrev ? periodInfo('day', info.cmpPrev) : null;
+  return ci ? 'vs ' + (ci.days ? dayListLabel(ci.days) : ci.span) : '';
+}
+/** A period's name for the PDF: the Daily view's days carry their comparison. */
+function pdfLabel(info) {
+  if (!info) return '';
+  const vs = pdfDayVs(info);
+  return info.label + (vs ? ' ' + vs : '');
+}
 const TAB_LABEL = { sales: 'Sales', ads: 'Advertising' };
 
 function renderPdfPanel() {
@@ -24201,7 +24216,9 @@ function renderPdfPanel() {
 
   document.getElementById('pdfPick').innerHTML =
     '<h3>Period</h3><div class="chartpick">' +
-      row(PDF_MODES, 'pm', pdfPick.modes, MODE_LABEL, m => !pdfKeyFor(m)) +
+      /* Daily only from the Daily view, where it is what is on screen */
+      row(PDF_MODES.filter(m => m !== 'day' || pdfKeyFor('day')), 'pm', pdfPick.modes,
+        Object.assign({}, MODE_LABEL, { day: 'Daily — as on screen' }), m => !pdfKeyFor(m)) +
     '</div>' +
     '<h3>Report</h3><div class="chartpick">' +
       row(['sales', 'ads'], 'pt', pdfPick.tabs, TAB_LABEL) +
@@ -24246,7 +24263,7 @@ function updatePdfCount() {
     if (seen.indexOf(id) >= 0) return;
     seen.push(id);
     const info = periodInfo(p.mode, p.key);
-    names.push(info ? info.label : p.key);
+    names.push(info ? pdfLabel(info) : p.key);
   });
 
   /* One tick is one report, not one sheet of paper — a report with charts and
@@ -24326,7 +24343,7 @@ function pdfHead(page, info) {
 function pdfPageName(page, info) {
   const who = DS.brand && DS.brand !== 'Brand' ? DS.brand.toUpperCase() : 'Report';
   return who + (typeof marketList === 'function' && typeof DOC !== 'undefined' && DOC && marketList().length > 1 ? ' ' + DOC.market : '') + ' — ' +
-    (page.tab === 'ads' ? 'Advertising' : 'Sales') + ' · ' + (info ? info.label : '') +
+    (page.tab === 'ads' ? 'Advertising' : 'Sales') + ' · ' + pdfLabel(info) +
     ' (' + (MODE_LABEL[page.mode] || page.mode) + ')';
 }
 
@@ -24359,7 +24376,7 @@ function pdfPageHtml(page) {
   if (anyRest) parts.push('<div class="pdf-rest' + (anyFirst ? ' pdf-newsheet' : '') + '">' + rest.join('') + '</div>');
   pdfPageHtml.last = has;
   parts.push('<p class="pdf-foot">' + (DS.brand || 'Brand') + ' · ' +
-    (page.tab === 'ads' ? 'Advertising' : 'Sales') + ' · ' + info.label +
+    (page.tab === 'ads' ? 'Advertising' : 'Sales') + ' · ' + pdfLabel(info) +
     ' · prepared by Red-Tail Consulting</p>');
 
   /* One report is one <section> and often four sheets of paper, and until now
@@ -24400,6 +24417,7 @@ function pdfTitle(pages) {
     if (!info) return '';
     /* A week and a year to date are both named by their dates: "Weekly Report
        W36" means nothing in a folder, and "YTD Report YTD 2026" says it twice. */
+    if (mode === 'day') { const vs = pdfDayVs(info); return info.span + (vs ? ' ' + vs : ''); }
     return mode === 'month' ? info.label : info.span;
   };
   const when = PDF_MODES.map(spanOf).filter(Boolean).join(' and ');
@@ -24490,6 +24508,13 @@ function initPdf() {
     const p = document.getElementById('pdfPanel');
     p.hidden = !p.hidden;
     if (!p.hidden) {
+      /* opened on the Daily view, the PDF is what is on screen; elsewhere a
+         period that can print is ticked if none is */
+      if (view.mode === 'day') {
+        pdfPick.modes = { day: true, week: false, month: false, ytd: false };
+        pdfPick.tabs = { sales: view.tab !== 'ads', ads: view.tab === 'ads' };
+      }
+      else if (!['week', 'month', 'ytd'].some(m => pdfPick.modes[m])) pdfPick.modes.month = true;
       renderPdfPanel();
       p.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
