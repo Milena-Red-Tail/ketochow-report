@@ -7211,6 +7211,27 @@ function defaultPeriodKey(all) {
 
 /** The newest day loaded at all: the Business Report's or the order file's. */
 const lastOrderDay = () => Object.keys((DS && DS.orders) || {}).filter(k => DS.orders[k].items).sort().slice(-1)[0] || null;
+/** The newest day every daily file loaded reaches — Business Report, advertising, All Orders — with which stops first. */
+function completeThrough() {
+  if (typeof DS === 'undefined' || !DS) return null;
+  const parts = [];
+  const br = lastDataDay(); if (br) parts.push([br, 'Business Report']);
+  const ad = Object.keys(DS.daily || {}).filter(k => DS.daily[k] && DS.daily[k].hasAds).sort().pop(); if (ad) parts.push([ad, 'Advertising']);
+  const ord = lastOrderDay(); if (ord) parts.push([ord, 'All Orders']);
+  if (!parts.length) return null;
+  parts.sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
+  const behind = parts.filter(p => p[0] === parts[0][0]).map(p => p[1]);
+  return { day: parts[0][0], short: parts[parts.length - 1][0] > parts[0][0] ? behind.join(', ') : '',
+           why: parts.map(p => p[1] + ' through ' + dayWithYear(p[0])).join(' · ') };
+}
+/** When data was last uploaded, in this computer's time: "Dec 2 2026, 14:05". */
+function lastUploadText() {
+  const s = typeof DS !== 'undefined' && DS && (DS.uploaded || DS.updated);
+  if (!s) return '';
+  const d = new Date(/T.*(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : String(s).replace(' ', 'T') + 'Z');
+  if (isNaN(d.getTime())) return '';
+  return DMON[d.getMonth()] + ' ' + d.getDate() + ' ' + d.getFullYear() + ', ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
 function dayEdge() {
   const a = lastDataDay(), b = lastOrderDay();
   return !a ? b : !b ? a : (a > b ? a : b);
@@ -8129,7 +8150,8 @@ function renderTrendChart(info, list, avail, ly) {
   const card = document.getElementById('trendCard');
   if (info.mode === 'ytd' || !avail.length) { card.hidden = true; return; }
   card.hidden = false;
-  const y = info.key.slice(0, 4);
+  /* a set of days is keyed "D:…" — its year is its last day's */
+  const y = (info.mode === 'day' ? info.to : info.key).slice(0, 4);
   const lyYear = String(+y - 1);
 
   const ids = chartPickFor(view.tab, avail);
@@ -8161,7 +8183,7 @@ function renderTrendChart(info, list, avail, ly) {
         const d = (ok && lv != null && !b.partial) ? deltaOf(v, lv) : null;
         lines.push('<span style="color:' + s.ink + '">●</span> ' + s.m.t + ' <b>' + (ok ? s.m.fmt(v) : '—') + '</b>' +
           (dp == null ? '' : ' <span class="sub">' + signed(dp) + '</span>') +
-          (lv == null ? '' : '<br><span class="sub">&nbsp;&nbsp;&nbsp;' + (only && b.cmp ? periodInfo('day', b.cmp).label : 'last year') + ' ' + s.m.fmt(lv) +
+          (lv == null ? '' : '<br><span class="sub">&nbsp;&nbsp;&nbsp;' + ((only || dayPaleCmp()) && b.cmp ? periodInfo('day', b.cmp).label : 'last year') + ' ' + s.m.fmt(lv) +
             (d == null ? '' : ' · ' + signed(d)) + '</span>'));
       }
     });
@@ -8173,15 +8195,24 @@ function renderTrendChart(info, list, avail, ly) {
 
   const sideWord = s => s.side === 'left' ? (series.some(x => x.side === 'line') ? 'left, bars' : 'left') :
                         s.side === 'line' ? 'left, line' : s.side === 'right' ? 'right' : 'own scale';
-  document.getElementById('trendLegend').innerHTML = series.map(s =>
+  document.getElementById('trendLegend').innerHTML = (series.map(s =>
     '<span><svg class="lsw" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">' +
     '<rect width="10" height="10" rx="2" style="fill:' + s.ink + '"></rect></svg>' + s.m.t +
     '<em class="axside">' + sideWord(s) + '</em></span>').join('') +
     (dayOnlyOn() && series.length ? '<span style="color:var(--ink-3)">paler bars and dotted lines: the compare day in the same place' +
       (dayCmpList(info).length ? ' — ' + dayListLabel(dayCmpList(info)) : ' (none picked)') + '</span>' :
+    dayPaleCmp() && series.length ? '<span style="color:var(--ink-3)">paler bars and dotted lines: each day\'s compare day' +
+      (dayCmpList(info).length ? ' — ' + (info.days ? 'the days picked against ' : '') + dayListLabel(dayCmpList(info)) +
+        (dayCmpFor(info) ? ', the other days ' + Math.abs(dayCmpFor(info).off) + ' days earlier' : '') : '') + '</span>' :
     ly && series.length ? '<span style="color:var(--ink-3)">paler bars and dotted lines: the same ' +
       (info.mode === 'week' ? 'weeks' : info.mode === 'day' ? 'weekdays' : 'months') + ' of ' + lyYear + '</span>' : '') ||
-    '<span style="color:var(--ink-3)">Tick a figure to draw it.</span>';
+    '<span style="color:var(--ink-3)">Tick a figure to draw it.</span>') +
+    /* the switch for the paler bars on the Daily view's run of days */
+    (info.mode === 'day' && !dayOnlyOn() && series.length && dayCmpList(info).length
+      ? '<label class="sub daypale">Paler bars: <select id="dayPale" class="psel" aria-label="What the paler bars are">' +
+        '<option value="none"' + (!dayPaleCmp() && !ly ? ' selected' : '') + '>none</option>' +
+        '<option value="ly"' + (!dayPaleCmp() && ly ? ' selected' : '') + '>same weekdays last year</option>' +
+        '<option value="cmp"' + (dayPaleCmp() ? ' selected' : '') + '>compare days</option></select></label>' : '');
 
   const own = series.filter(s => s.side === 'own');
   const mSpan = spanFor('month');
@@ -8195,7 +8226,7 @@ function renderTrendChart(info, list, avail, ly) {
       (dayCmpList(info).length ? ', against ' + dayListLabel(dayCmpList(info)) : '')
     : info.mode === 'day'
     ? 'Trends — ' + (drawn.length ? rangeLabel(drawn[0].p.from, info.to) : info.label) + ', day by day' +
-      (ly ? ', against the same weekdays a year before' : '')
+      (dayPaleCmp() ? ', against the compare days' : ly ? ', against the same weekdays a year before' : '')
     : !drawn.length ? 'Trends'
     : (spanFor('week') === 'year' ? 'Trends — every week of ' + info.key.split('-W')[0] + ' with data'
       : 'Trends — the ' + drawn.length + ' weeks to ' + drawn[drawn.length - 1].p.label) +
@@ -8203,12 +8234,19 @@ function renderTrendChart(info, list, avail, ly) {
   document.getElementById('trendTitle').innerHTML = title + badge('?',
     'The first figure ticked is drawn as bars on the left axis. Other figures are lines: the same units on the left axis, other units on the right' +
     (own.length ? ', and ' + own.map(s => s.m.t).join(', ') + ' as a dashed line on its own scale (read on hover)' : '') + '.' +
-    (ly ? '<br><br>Paler bars and dotted lines: the same ' + (info.mode === 'week' ? 'weeks' : info.mode === 'day' ? 'weekdays' : 'months') + ' last year.'
+    (dayPaleCmp() ? '<br><br>Paler bars and dotted lines: each day\'s compare day (switch under the title).'
+      : ly ? '<br><br>Paler bars and dotted lines: the same ' + (info.mode === 'week' ? 'weeks' : info.mode === 'day' ? 'weekdays' : 'months') + ' last year.'
       : info.mode === 'month' ? '<br><br>Two calendar years; with <b>Plan</b> ticked the chart runs to December.' : '') +
     '<br><br>Half-tone: still running. Ringed: the period on screen. A gap: nothing loaded.');
 
   /* the brand's chart names every deal that ran, whatever it covered */
-  multiChart('trendSvg', withDeals(pts, null), series, { ly: ly, lyName: dayOnlyOn() ? 'compared' : null });
+  multiChart('trendSvg', withDeals(pts, null), series, { ly: ly, lyName: dayOnlyOn() || dayPaleCmp() ? 'compared' : null });
+  const dp = document.getElementById('dayPale');
+  if (dp) dp.onchange = function () {
+    view.dayPale = dp.value === 'cmp' ? 'cmp' : null;
+    if (dp.value !== 'cmp') setChartLy(view.tab, dp.value === 'ly');
+    render();
+  };
 }
 
 /**
@@ -8592,6 +8630,24 @@ function dayCmpList(info) {
   const ci = info && info.cmpPrev ? periodInfo('day', info.cmpPrev) : null;
   return ci ? (ci.days ? ci.days.slice() : [ci.key]) : [];
 }
+/* Dec 2026: "da vidim podatke uporedjene sa danima iz komparacije a ne tacnim
+   iz prosle godine — dugme koje menja". On the Daily view's run of days the
+   paler bars can be each day's compare day instead of the same weekday a year
+   before: a picked day against the compare day in its place, every other day
+   shifted back as far as the first picked day is from its compare day. */
+function dayPaleCmp() { return typeof view !== 'undefined' && view.mode === 'day' && !view.dayOnly && view.dayPale === 'cmp'; }
+/** day → its compare day, or null when nothing is compared with. */
+function dayCmpFor(info) {
+  const show = info.days ? info.days.slice() : [info.key];
+  const cd = dayCmpList(info);
+  if (!cd.length) return null;
+  const pair = {};
+  show.forEach((k, i) => { if (cd[i]) pair[k] = cd[i]; });
+  const off = daysBetween(show[0], cd[0]);
+  const f = k => pair[k] || dayKey(addDays(fromKey(k), off));
+  f.off = off;
+  return f;
+}
 function bucketList(info, withLy) {
   const keys = [];
   const span = spanFor(info.mode);
@@ -8639,6 +8695,7 @@ function bucketList(info, withLy) {
        before (364 days back) — the chart's title promised it, but the second
        series was never asked for here, so the paler bars stayed away */
     const list = monthBuckets(keys, info, 'day', true, withLy);
+    if (dayPaleCmp()) { const f = dayCmpFor(info); if (f) list.forEach(function (b) { const k = f(b.key); b.cmp = k; b.ly = aggregate(DS, k, k); }); }
     /* days before the first one loaded are not a gap in anything — they are cut off the front */
     let first = list.findIndex(b => !b.empty);
     if (first < 0) first = list.length - 1;
@@ -8830,7 +8887,7 @@ function renderChartPicker(avail) {
     !names.length ? 'Figures · none'
     : names.length === avail.length ? 'Figures · all ' + avail.length
     : names.length <= 2 ? names.join(' + ')
-    : 'Figures · ' + names.length + ' of ' + avail.length) + (chartLyOn(view.tab) ? ' · vs last year' : '');
+    : 'Figures · ' + names.length + ' of ' + avail.length) + (dayPaleCmp() ? ' · vs compare days' : chartLyOn(view.tab) ? ' · vs last year' : '');
 
   const apply = function () {
     renderCharts(_info, _cs);
@@ -8881,7 +8938,7 @@ function renderCharts(info, cs) {
      the question a year raises is where it stands against the plan, and that
      is a number. Hidden rather than emptied, so the printed copy skips it too. */
   if (info.mode === 'ytd') { document.getElementById('trendCard').hidden = true; return; }
-  const ly = dayOnlyOn() ? true : chartLyOn(view.tab);
+  const ly = dayOnlyOn() || dayPaleCmp() ? true : chartLyOn(view.tab);
   const list = bucketList(info, ly);
   /* everything this period could show, whether or not it is ticked */
   const avail = metricsFor(view.tab).filter(m => m.chart !== false && list.some(function (b) {
@@ -12320,11 +12377,15 @@ function renderMasthead(info) {
      reads month, day, year, and this one sat under them in a different order.
      When more is loaded than is read, the stamp says so, so nobody goes
      looking for a day that is there and waiting. */
-  const ord = lastOrderDay(), br = lastDataDay();
-  document.getElementById('stamp').textContent = !last ? ''
-    : view.mode === 'day' && ord && br && ord > br
-    ? 'Business Report through ' + dayWithYear(br) + ' · All Orders through ' + dayWithYear(ord)
-    : 'Data through ' + dayWithYear(last) + (newest > last ? ' (loaded to ' + dayWithYear(newest) + ')' : '');
+  /* Dec 2026: "prvo do kog dana postoje sve informacije, a drugo kad je bio
+     zadnji upload — za weekly i monthly ja stavljam šta hoću da vidim". The
+     newest day every daily file reaches (the one that stops first is named
+     when the others go further; hover for each), then when data was last
+     uploaded, in this computer's time. */
+  const full = completeThrough(), up = lastUploadText(), st = document.getElementById('stamp');
+  st.textContent = (full ? 'All data through ' + dayWithYear(full.day) + (full.short ? ' (' + full.short + ')' : '') : '') +
+    (full && up ? ' · ' : '') + (up ? 'Last upload ' + up : '');
+  st.title = full ? full.why : '';
 
   const logo = document.getElementById('mhLogo');
   const src = mastheadLogo(paint);
@@ -21462,7 +21523,7 @@ const HOWTO = [
   { id: 'main', name: 'Main', intro: 'What every report on this site shares: where things are, how to pick a period, and how to read a number. Read this once — the other chapters build on it.',
     steps: [
       { id: 'main-top', t: 'The top of every page',
-        b: '<ol><li><b>The brand</b> the report is for.</li><li><b>Which report</b> you are looking at — click it to switch to another report of this brand (Sales, Returns, Inbound…, and this page).</li><li><b>How far the data reaches.</b> “Data through” is the last full day the report counts; anything loaded after it is kept and comes into the report with the next week.</li><li><b>Sign out</b> when you are done on a shared computer.</li></ol>' +
+        b: '<ol><li><b>The brand</b> the report is for.</li><li><b>Which report</b> you are looking at — click it to switch to another report of this brand (Sales, Returns, Inbound…, and this page).</li><li><b>How far the data reaches.</b> “All data through” is the newest day every daily file (Business Report, advertising, All Orders) reaches — the one that stops first is named in brackets, and hovering shows each. “Last upload” is when files were last loaded.</li><li><b>Sign out</b> when you are done on a shared computer.</li></ol>' +
           '<p>The report is updated every Monday with everything up to the Saturday just gone. A week runs Sunday to Saturday and is numbered as Seller Central numbers it (W42).</p>' },
       { id: 'main-period', t: 'Choosing what to look at',
         b: '<ol><li><b>Sales or Advertising</b> — the same period, read from the sales side or from the advertising side.</li><li><b>Daily, Weekly, Monthly or YTD</b> — how the period is cut. Weekly opens on the last finished week, Monthly on the month so far, YTD on the year to date.</li><li><b>The period itself.</b> Open the list to go back to any earlier week or month. The current, unfinished week is in the list too; it is never picked for you.</li></ol>' },
@@ -23391,6 +23452,8 @@ async function handleFiles(fileList) {
   if (good) clearBanners();
   if (typeof resetReturnPrices === 'function') resetReturnPrices();
   flashDrop(good, bad, short);
+  /* the masthead Last upload (Dec 2026): only files read, not a deal typed or a row removed */
+  if (good) DS.uploaded = new Date().toISOString();
   DS.updated = new Date().toISOString().slice(0, 16).replace('T', ' ');
   DS.log = DS.log.slice(0, 40);
   if (dayNewest && view.mode === 'day') { const all = availablePeriods('day'); if (all.length) view.key = all[all.length - 1]; }
