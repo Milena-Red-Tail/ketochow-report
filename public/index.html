@@ -6640,8 +6640,9 @@ function runChecks(ds) {
      runs to the day itself; those days are held for next week's report, and
      complaining that Sunday has no order rows, or that the month has ads
      with no traffic because of one day the traffic has not reached, would send
-     someone to pull an export that is not due. */
-  const owed = owedThrough(dayKey(new Date()));
+     someone to pull an export that is not due. A whole month loaded is read
+     whole (Dec 2026), so its days are owed too. */
+  const owed = typeof readThrough === 'function' ? readThrough() : owedThrough(dayKey(new Date()));
   const adOnly = {}, withTraffic = {};
   Object.keys(ds.daily || {}).forEach(function (k) {
     if (k > owed) return;
@@ -7019,8 +7020,24 @@ const TOP_N = 15;
  * carry. Half of this week held against a whole week a year ago is a fall that
  * did not happen. A year that has already ended runs to its own 31 December.
  */
+/**
+ * The day the report is read through: the Saturday that closed the last
+ * finished week — or, Dec 2026 ("zašto mi za monthly isključuje dva dana iako
+ * sam učitala sve"; then "zašto je u YTD ostao 28 nov"), the end of the last
+ * whole month loaded when that is later: on Dec 2 with every day of November
+ * loaded, November and the year to date run to Nov 30. Days after it still
+ * wait for the week to close.
+ */
+function readThrough() {
+  const owed = owedThrough(dayKey(new Date()));
+  const last = typeof DS !== 'undefined' && DS ? lastDataDay() : null;
+  if (!last) return owed;
+  const d = fromKey(last);
+  const whole = dayKey(new Date(d.getFullYear(), d.getMonth() + 1, 0)) === last ? last : dayKey(new Date(d.getFullYear(), d.getMonth(), 0));
+  return whole > owed ? whole : owed;
+}
 function ytdEnd(y) {
-  const week = owedThrough(dayKey(new Date()));
+  const week = readThrough();
   const yearEnd = y + '-12-31';
   return week < yearEnd ? week : yearEnd;
 }
@@ -7174,15 +7191,7 @@ function reportEdge() {
   if (typeof view !== 'undefined' && view.mode === 'day') return dayEdge();
   const last = lastDataDay();
   if (!last) return null;
-  let owed = owedThrough(dayKey(new Date()));
-  /* Dec 2026: "zašto mi za monthly isključuje dva dana iako sam učitala sve" —
-     on Dec 2 with every day of November loaded, November stopped at Saturday
-     Nov 28. A month whose every day is loaded is read whole: the edge moves
-     on to the end of the last whole month loaded, if that is past the
-     Saturday. Days after it still wait for the week to close. */
-  const mEnd = k => { const d = fromKey(k); return dayKey(new Date(d.getFullYear(), d.getMonth() + 1, 0)); };
-  const lastWhole = mEnd(last) === last ? last : dayKey(addDays(fromKey(last.slice(0, 7) + '-01'), -1));
-  if (lastWhole > owed) owed = lastWhole;
+  const owed = readThrough();
   if (last <= owed) return last;
   /* A period that opens after that Saturday — the week still running — can be
      opened too, and is read to the newest day loaded. */
@@ -7322,7 +7331,11 @@ function compareSet(info) {
   const arm = function (key) {
     const p = periodInfo(info.mode, key);
     if (!p) return null;
-    let stop = dayKey(addDays(fromKey(p.from), span - 1));
+    /* Dec 2026: "kad se mesec završi, poredi sa celim prethodnim mesecom; dok
+       traje, isti broj dana". A period on screen that is whole is held
+       against the whole period before (November's 30 days against all 31 of
+       October); one still running against the same count of days. */
+    let stop = span >= full ? p.to : dayKey(addDays(fromKey(p.from), span - 1));
     if (stop > p.to) stop = p.to;
     const agg = aggregate(DS, p.from, stop);
     const want = daysBetween(p.from, stop) + 1;
